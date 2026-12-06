@@ -14,6 +14,27 @@
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!--
+    バージョン（T216、REQ-VER-01 / 02）: リポジトリ直下の VERSION を読み、InformationalVersion として exe に埋め込む。
+    メインウィンドウのタイトルと、exe のプロパティの「製品バージョン」に出る。
+    AppBuildLabel はリリース以外のビルドに付ける印。既定は dev（ローカルのビルド）。
+    CI はリリース以外で ci-<実行番号>、release_* タグで release を渡し、release のときだけ印を付けない。
+    SDK が既定で末尾に付けるコミットのハッシュ（+abc123…）は付けない。
+  -->
+  <PropertyGroup>
+    <AppVersionFile>$(MSBuildThisFileDirectory)..\VERSION</AppVersionFile>
+    <AppBuildLabel Condition="'$(AppBuildLabel)' == ''">dev</AppBuildLabel>
+    <AppVersion Condition="Exists('$(AppVersionFile)')">$([System.IO.File]::ReadAllText('$(AppVersionFile)').Trim())</AppVersion>
+    <InformationalVersion Condition="'$(AppBuildLabel)' == 'release'">$(AppVersion)</InformationalVersion>
+    <InformationalVersion Condition="'$(AppBuildLabel)' != 'release'">$(AppVersion) ($(AppBuildLabel))</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!-- VERSION が無い・空のときは止める。既定の 1.0.0 がタイトルに出るのを防ぐ（REQ-VER-02） -->
+  <Target Name="RequireVersionFile" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(AppVersion)' == ''" Text="VERSION が見つからないか空です: $(AppVersionFile)" />
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="AudioCaptureApp.Tests" />
   </ItemGroup>
