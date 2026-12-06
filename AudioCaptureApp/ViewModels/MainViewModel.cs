@@ -66,6 +66,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>文字起こし表示ウィンドウの ViewModel（REQ-LIVEVIEW-01）。</summary>
     public LiveTranscriptViewModel LiveTranscript { get; }
 
+    /// <summary>メインウィンドウのタイトル。exe に埋め込んだバージョンを付ける（REQ-VER-01）。</summary>
+    public string WindowTitle { get; } = AppVersionInfo.FormatTitle(AppVersionInfo.Version);
+
     // --- 子 ViewModel が使うサービスと設定の実体。生成と破棄はここが持つ ---
 
     internal AudioCaptureService AudioCaptureService => _audioCaptureService;

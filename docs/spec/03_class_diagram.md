@@ -57,6 +57,7 @@ classDiagram
         +FileTranscriptionViewModel FileTranscription
         +RecordingMetadataViewModel RecordingMetadata
         +LiveTranscriptViewModel LiveTranscript
+        +string WindowTitle
         +ObservableCollection~AudioDevice~ CaptureDevices
         +ObservableCollection~AudioDevice~ RenderDevices
         +AudioDevice SelectedCaptureDevice
@@ -489,6 +490,14 @@ classDiagram
         +Update(string, RecordingMetadata)$
     }
 
+    class AppVersionInfo {
+        <<static>>
+        +string AppTitle$
+        +string Version$
+        +Read(Assembly) string$
+        +FormatTitle(string) string$
+    }
+
     class AutoStartTrigger {
         -TimeSpan _sustained
         +Observe(double, TimeSpan, bool) bool
@@ -670,6 +679,7 @@ classDiagram
     RecordingMetadataViewModel ..> RecordingMetadataFile : JSON の書き出し・名前の整形
     FileTranscriptionViewModel ..> RecordingMetadataFile : 既存の JSON の読み込み・更新
     RecordingMetadataFile ..> RecordingMetadata : 書き出す・読み込む
+    MainViewModel ..> AppVersionInfo : タイトルにバージョンを付ける（REQ-VER-01）
     AutoStartTrigger "1" --> "1" AutoStartOptions
     MainViewModel "1" --> "1" SilenceWarningTrigger : メーターの 50ms タイマーで Observe（REQ-REC-14）
     SilenceWarningTrigger "1" --> "1" SilenceWarningOptions

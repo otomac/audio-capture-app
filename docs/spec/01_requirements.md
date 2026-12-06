@@ -329,6 +329,16 @@
 | REQ-META-04 | メールアドレスの形（`@` を含む）で入力された参加者は `@` より前だけを名前にし、`@` 以降のドメインで並び替える — **「特定のドメイン」（設定 `ParticipantDomainSortedLast`。REQ-CFG-11）以外を先にドメイン名の昇順（`OrdinalIgnoreCase`）で並べ、「特定のドメイン」を最後に置く。**同じドメイン内は入力順。メールの形でない参加者はそのままの並びで先頭に置く（並び替えの対象にしない）。この整形は `internal static` の純粋関数（ドメインを引数で受ける）とし、テストで固定する | `RecordingMetadataFile.NormalizeParticipants` |
 | REQ-META-05 | Google カレンダーから予定名・時刻・出席者を埋める案は、T168 でカレンダー連携を採らなかったため**実装しない**。採る場合は REQ-META-04 の整形をそのまま使う | — |
 
+## 17. バージョン表示
+
+| ID | 要件 | 実装箇所 |
+|---|---|---|
+| REQ-VER-01 | **メインウィンドウのタイトルを「音声キャプチャ <バージョン>」とする**（例 `音声キャプチャ 2026.09.28`）。バージョンはリポジトリ直下の `VERSION`（[02_architecture.md](02_architecture.md) の「配布」）を**ビルド時に exe へ埋め込んだ値**（`AssemblyInformationalVersion`）を読む。実行時に `VERSION` ファイルを読むのではない — zip から exe だけを取り出しても正しく出るようにするため。補助ウィンドウのタイトルは変えない。埋め込んだ値が取れないときは「音声キャプチャ」だけを出す | `AudioCaptureApp.csproj`（埋め込み）, `AppVersionInfo`, `MainViewModel.WindowTitle`, `MainWindow.xaml` |
+| REQ-VER-02 | **リリース以外のビルドにはバージョンの後ろに印を付ける。** `develop` の `VERSION` は直前のリリースの値のままなので、印が無いとリリース版と見分けがつかない。印は、CI のビルドでは `(ci-<実行番号>)`（例 `2026.09.28 (ci-123)`）、ローカルのビルドでは `(dev)`。**`release_*` タグの CI ビルドだけ印を付けない。** 印の付け方はビルドのプロパティ `AppBuildLabel` で決める（既定 `dev`、CI がリリースでは `release`・それ以外では `ci-<実行番号>` を渡し、`release` のときは印を付けない）。`VERSION` が無ければビルドを失敗させる（既定の `1.0.0` が出るのを防ぐ） | `AudioCaptureApp.csproj`, `.github/workflows/build-desktop.yml` |
+
+> **NFR-10 との関係:** 印の `ci-123` / `dev` は開発中のビルドを見分けるためのもので、利用者に配るリリース版には出ない。
+> バージョンそのものは利用者が問い合わせや更新の確認に使う情報であり、NFR-10 の「開発の中でだけ意味を持つ識別子」に当たらない。
+
 ## 非機能要件
 
 | ID | 要件 | 補足 |

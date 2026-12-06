@@ -14,6 +14,27 @@
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!--
+    バージョン（T216、REQ-VER-01 / 02）: リポジトリ直下の VERSION を読み、InformationalVersion として exe に埋め込む。
+    メインウィンドウのタイトルと、exe のプロパティの「製品バージョン」に出る。
+    AppBuildLabel はリリース以外のビルドに付ける印。既定は dev（ローカルのビルド）。
+    CI はリリース以外で ci-<実行番号>、release_* タグで release を渡し、release のときだけ印を付けない。
+    SDK が既定で末尾に付けるコミットのハッシュ（+abc123…）は付けない。
+  -->
+  <PropertyGroup>
+    <AppVersionFile>$(MSBuildThisFileDirectory)..\VERSION</AppVersionFile>
+    <AppBuildLabel Condition="'$(AppBuildLabel)' == ''">dev</AppBuildLabel>
+    <AppVersion Condition="Exists('$(AppVersionFile)')">$([System.IO.File]::ReadAllText('$(AppVersionFile)').Trim())</AppVersion>
+    <InformationalVersion Condition="'$(AppBuildLabel)' == 'release'">$(AppVersion)</InformationalVersion>
+    <InformationalVersion Condition="'$(AppBuildLabel)' != 'release'">$(AppVersion) ($(AppBuildLabel))</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!-- VERSION が無い・空のときは止める。既定の 1.0.0 がタイトルに出るのを防ぐ（REQ-VER-02） -->
+  <Target Name="RequireVersionFile" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(AppVersion)' == ''" Text="VERSION が見つからないか空です: $(AppVersionFile)" />
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="AudioCaptureApp.Tests" />
   </ItemGroup>
@@ -64,10 +85,24 @@
     </ItemGroup>
   </Target>
 
-  <!-- PublishSingleFile 時: 不要な runtimes (arm64/x86) と .pdb を削除 -->
+  <!--
+    PublishSingleFile 時（T205）: Whisper.net のネイティブランタイム（runtimes\...）は exe に入れず、exe の隣に置く。
+    Whisper.net はアプリのフォルダの runtimes\ からランタイムを探すため、exe に入れて一時フォルダへ展開させると
+    見つけられず、モデルを読み込めない（実測）。CUDA / Vulkan の DLL は 100MB を超え、初回起動の展開も遅くなる。
+    win-x64 以外（linux-x64・win-arm64・win-x86）のランタイムは使わないので発行しない。
+    LAME（libmp3lame.*.dll、LGPL）も exe に入れず、今までどおり差し替えられる別ファイルのまま隣に置く。
+  -->
+  <Target Name="KeepNativeRuntimesBesideSingleFile" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes')) And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('win-x64'))" />
+      <ResolvedFileToPublish Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes')) Or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('libmp3lame'))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!-- PublishSingleFile 時: .pdb を削除 -->
   <Target Name="CleanPublishOutput" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
-    <RemoveDir Directories="$(PublishDir)runtimes\win-arm64" />
-    <RemoveDir Directories="$(PublishDir)runtimes\win-x86" />
     <Delete Files="$(PublishDir)AudioCaptureApp.pdb" />
   </Target>
 

@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:AudioCaptureApp"
         xmlns:controls="clr-namespace:AudioCaptureApp.Controls"
         mc:Ignorable="d"
-        Title="音声キャプチャ"
+        Title="{Binding WindowTitle}"
         Width="480" Height="404"
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
