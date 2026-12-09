@@ -66,6 +66,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>文字起こし表示ウィンドウの ViewModel（REQ-LIVEVIEW-01）。</summary>
     public LiveTranscriptViewModel LiveTranscript { get; }
 
+    /// <summary>メインウィンドウのタイトル。exe に埋め込んだバージョンを付ける（REQ-VER-01）。</summary>
+    public string WindowTitle { get; } = AppVersionInfo.FormatTitle(AppVersionInfo.Version);
+
     // --- 子 ViewModel が使うサービスと設定の実体。生成と破棄はここが持つ ---
 
     internal AudioCaptureService AudioCaptureService => _audioCaptureService;
@@ -115,6 +118,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _settings.AutoStartSustainSeconds,
             _settings.AutoStartCooldownSeconds,
             _settings.AutoStartDipGraceSeconds));
+        _silenceWarningOptions = new SilenceWarningOptions(
+            _settings.SilenceWarningSeconds,
+            _settings.SilenceWarningThresholdDb);
+        _silenceWarningTrigger = new SilenceWarningTrigger(_silenceWarningOptions);
 
         // 子 ViewModel は設定を読んだ直後に作る。以降の初期化（ライブ文字起こしの ON/OFF など）が子を使うため。
         Settings = new SettingsViewModel(this);
@@ -131,6 +138,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _settings.SilenceRmsThreshold,
             _settings.SilenceMergeGapSeconds,
             _settings.VoicedPaddingSeconds);
+        // REQ-CFG-15: ライブの区切り（遅れていないときの上限・発話終了の無音）。UI 無し・起動時に固定
+        _transcriptionService.LiveChunking = new LiveChunkOptions(
+            _settings.LiveChunkMaxSeconds,
+            _settings.LiveEndpointSilenceSeconds);
         // REQ-CFG-12: 計測ログと速報の調整値。読まれるのは録音開始時（StartSession）だけ
         _transcriptionService.MetricsLogEnabled = _settings.TranscriptionMetricsLogEnabled;
         _transcriptionService.ProvisionalEnabled = _settings.LiveProvisionalEnabled;
@@ -372,9 +383,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         _meterTimer.Stop();
         _clockTimer.Stop();
-        FileTranscription.Dispose();
         _audioCaptureService.Dispose();
-        _transcriptionService.Dispose();
-        _speakerDiarizationService?.Dispose();
+        // ファイル文字起こしの中止を待たずに終了した場合（REQ-TRX-FILE-14 ③）、推論はまだ別スレッドで動いている。
+        // 推論中のネイティブ資源を破棄するとプロセスが落ちるので、使っているものは破棄せずプロセスの終了に任せる（T117 と同じ規則）
+        if (ShouldDisposeInferenceServices(IsTranscribingFile))
+        {
+            FileTranscription.Dispose();
+            _transcriptionService.Dispose();
+            _speakerDiarizationService?.Dispose();
+        }
     }
+
+    /// <summary>
+    /// 終了時に文字起こし・話者識別のサービスを破棄してよいか（REQ-TRX-FILE-14 ③）。
+    /// ファイル文字起こしがまだ動いていれば破棄しない。
+    /// </summary>
+    internal static bool ShouldDisposeInferenceServices(bool isTranscribingFile) => !isTranscribingFile;
 }

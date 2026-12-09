@@ -12,7 +12,7 @@
 | 話者ダイアライゼーション | sherpa-onnx 1.13.5（`org.k2fsa.sherpa.onnx`、ネイティブランタイムは win-x64 のみ同梱）。ファイル文字起こし経路でのみ使用し、既定は無効（[ADR-0003](../adr/0003-speaker-diarization-with-sherpa-onnx.md)） |
 | 設定永続化 | System.Text.Json（`settings.json`） |
 | テスト | xUnit（`AudioCaptureApp.Tests`） |
-| 配布 | win-x64 の self-contained 発行（.NET ランタイム同梱の zip）。同梱ランタイムのうち `System.Net.Mail.dll` は未使用のため除外する（ウイルスバスターがメールクライアント機能として警告するため。T180）。**`System.Net.Mail` 名前空間は使わない** — 使うなら `AudioCaptureApp.csproj` の除外ターゲットを外すこと。zip の直下（`AudioCaptureApp.exe` と同じ階層）には発行物に加えて `VERSION` と `README.md` を同梱する（T189）。`VERSION` はリポジトリ直下のファイルで、リリースバージョンを 1 行で書く（リリースタグ `release_<バージョン>` の `<バージョン>` 部分。例 `2026.09.23`）。`release_*` タグのビルドでは `VERSION` がタグと一致しなければ CI が失敗する |
+| 配布 | win-x64 の self-contained 発行（.NET ランタイム同梱の zip）。**単一ファイル**（`PublishSingleFile` + `IncludeNativeLibrariesForSelfExtract`）で発行し、zip の直下には `AudioCaptureApp.exe` のほか、**exe に入れないもの**だけを置く（T205）: Whisper.net のネイティブランタイム `runtimes\`（cuda / vulkan / CPU の win-x64 だけ。Whisper.net はアプリのフォルダの `runtimes\` から探すため、exe に入れると読み込めない）と、LAME の `libmp3lame.*.dll`（LGPL。差し替えられる別ファイルのまま置く）。それ以外のネイティブ DLL（sherpa-onnx・onnxruntime・WPF）は exe に入り、初回起動時に `%TEMP%\.net\AudioCaptureApp\` へ展開される。win-x64 以外のランタイム（linux-x64・win-arm64・win-x86）は発行しない。同梱ランタイムのうち `System.Net.Mail.dll` は未使用のため除外する（ウイルスバスターがメールクライアント機能として警告するため。T180）。**`System.Net.Mail` 名前空間は使わない** — 使うなら `AudioCaptureApp.csproj` の除外ターゲットを外すこと。zip の直下（`AudioCaptureApp.exe` と同じ階層）には発行物に加えて `VERSION` と `README.md` を同梱する（T189）。`VERSION` はリポジトリ直下のファイルで、リリースバージョンを 1 行で書く（リリースタグ `release_<バージョン>` の `<バージョン>` 部分。例 `2026.09.23`）。`release_*` タグのビルドでは `VERSION` がタグと一致しなければ CI が失敗する。zip の名前は、リリースでは **`AudioCaptureApp-<VERSION>-win-x64.zip`**（例 `AudioCaptureApp-2026.09.23-win-x64.zip`。タグ名の `release_` は入れない。T207）、リリース以外の CI ビルドでは `AudioCaptureApp-ci-<実行番号>-win-x64.zip`。`VERSION` はビルド時に exe へも埋め込み（`InformationalVersion`）、メインウィンドウのタイトルに出す。リリース以外のビルドには `(ci-<実行番号>)` / `(dev)` の印を付ける（REQ-VER-01 / 02。T216） |
 
 ## 2. レイヤー構成
 
@@ -139,7 +139,7 @@ Styles/Controls.xaml"]
   - `SettingsViewModel.OnMainPropertyChanged` — 親の `IsNotBusy` の変化を、設定ウィンドウの表示と操作の可否へ中継する。
 
   再評価の契機は、①1 つの ViewModel の全ファイル合計が 1,500 行を超えたとき、②中継が 3 か所目になったとき（ADR-0008 規則 8）。
-- **Service層**（`Services/AudioCaptureService`, `TranscriptionService`, `SpeakerDiarizationService`, `TranscriptDiarizationMerger`, `SettingsService`, `AutoStartTrigger`, `RecordingMetadataFile`（static））
+- **Service層**（`Services/AudioCaptureService`, `TranscriptionService`, `SpeakerDiarizationService`, `TranscriptDiarizationMerger`, `SettingsService`, `AutoStartTrigger`, `SilenceWarningTrigger`, `RecordingMetadataFile`（static））
   NAudio・Whisper.net・ファイル I/O など外部リソースを直接操作する。ViewModel から独立してテスト可能な static ヘルパー（`BytesToFloats` / `CalculatePeak` / `SplitVoicedRegions` など）を公開し、`AudioCaptureApp.Tests` から `InternalsVisibleTo` 経由で検証する。
 - **Model層**（`Models/AudioDevice`, `RecordingSession`, `AppSettings`, `WhisperModelEntry`, `RecordingMetadata`, `SpeakerSegment` / `TranscriptSegment` / `SpeakerAttributedSegment`）
   可変・不変データを保持する POCO。ロジックを持たない。
@@ -165,7 +165,7 @@ Styles/Controls.xaml"]
 | ループバックキャプチャコールバック | `WasapiLoopbackCapture.DataAvailable`（NAudio 内部スレッド） | スピーカー音声をバッファへ追加、ピークレベル算出、（録音中は）文字起こしバッファへ追加 |
 | `AudioMixerWriter` | `AudioCaptureService.WriterLoop`（録音中のみ起動する専用 `Thread`） | 20ms 周期でミキサーから読み出し、MP3 へストリーミング書き込み |
 | `WhisperTranscription` | `TranscriptionService.TranscriptionLoop`（ライブ文字起こしセッション中のみ起動する専用 `Thread`） | 1 秒周期で各音声ソースのバッファを確認し、閾値到達分を Whisper で処理 |
-| `ProvisionalTranscription` | `TranscriptionService` の速報ループ（速報が有効なライブ文字起こしセッション中のみ起動する専用 `Thread`。優先度 `BelowNormal`） | 既定 1 秒周期で、まだ確定していない音声を句単位で速報用モデル（**CPU・4 スレッド**）に掛け、速報を通知する（REQ-TRX-LIVE-15〜17）。有声判定もこのスレッドで行う（キャプチャのコールバックは写しへコピーするだけ）。**GPU には触れない**（REQ-GPU-06）。停止時は確定の吐き切りより先に止める（REQ-TRX-LIVE-11） |
+| `ProvisionalTranscription` | `TranscriptionService` の速報ループ（速報を ON にしたライブ文字起こしセッション中のみ起動する専用 `Thread`。**速報の既定は OFF** なので、既定では起動しない — REQ-CFG-12、ADR-0009。優先度 `BelowNormal`） | 既定 1 秒周期で、まだ確定していない音声を句単位で速報用モデル（**CPU・4 スレッド**）に掛け、速報を通知する（REQ-TRX-LIVE-15〜17）。有声判定もこのスレッドで行う（キャプチャのコールバックは写しへコピーするだけ）。**GPU には触れない**（REQ-GPU-06）。停止時は確定の吐き切りより先に止める（REQ-TRX-LIVE-11） |
 | ハードウェアミュート通知 | `AudioEndpointVolume.OnVolumeNotification`（OS コールバック） | OS 側のミュート変更をアプリへ通知（非 UI スレッド） |
 | `Task.Run` ワーカー | `MainViewModel.StopRecordingAsync` / `SettingsViewModel.TryLoadWhisperModel` / `FileTranscriptionViewModel.RunFileTranscriptionAsync` | 録音停止・モデルロード・ファイル文字起こしなど時間のかかる処理を UI スレッドから退避 |
 | sherpa-onnx ネイティブ推論 | `SpeakerDiarizationService.Diarize`（上記 `Task.Run` ワーカーから同期的に呼ぶ） | 話者ダイアライゼーション。`OfflineSpeakerDiarization` はスレッド安全性が保証されていないため、`lock` で 1 度に 1 呼び出しへ直列化する（REQ-TRX-DIA-10） |
@@ -195,8 +195,8 @@ flowchart LR
 flowchart LR
     MicBuf2["マイクコールバック"] -->|"AddSamples(Mic)"| SrcMic["SourceState (Mic)\nダウンミックス+LPF+リサンプル"]
     LoopBuf2["スピーカーコールバック"] -->|"AddSamples(Speaker)"| SrcSpk["SourceState (Speaker)"]
-    SrcMic -->|"10秒分（遅れているときは20秒分）たまったら"| Whisper1["WhisperProcessor"]
-    SrcSpk -->|"10秒分（遅れているときは20秒分）たまったら"| Whisper2["WhisperProcessor"]
+    SrcMic -->|"上限（既定6秒分・遅れているときは20秒分）か\n発話終了の無音（既定0.8秒）で"| Whisper1["WhisperProcessor"]
+    SrcSpk -->|"上限（既定6秒分・遅れているときは20秒分）か\n発話終了の無音（既定0.8秒）で"| Whisper2["WhisperProcessor"]
     Whisper1 --> Txt["*.txt (同名, 追記)"]
     Whisper2 --> Txt
 ```
@@ -255,7 +255,7 @@ flowchart TB
 | 録音ファイル | `<OutputFolder>\yyyyMMdd_HHmmss.mp3`（既定 `%USERPROFILE%\Documents\AudioCapture`）。メタデータの会議名があれば停止後に `yyyyMMdd_HHmmss_会議名.mp3` へ改名 | `AudioCaptureService.StartRecording` / `RenameSessionFiles` |
 | ライブ文字起こし結果 | 録音ファイルと同名の `.txt` | `TranscriptionService.StartSession` |
 | 文字起こしの計測ログ（既定は書かない） | `%APPDATA%\AudioCaptureApp\logs\metrics_yyyyMMdd_HHmmss.tsv`（録音ごと。数値だけで本文は書かない。REQ-CFG-12） | `TranscriptionMetricsLog`（`TranscriptionMetricsLogEnabled` が `true` のときだけ） |
-| ファイル文字起こし結果 | `{入力ファイル名}[_会議名].transcript.txt` | `TranscriptionService.BuildTranscriptPath` |
+| ファイル文字起こし結果 | `{入力ファイル名}[_会議名].transcript.txt`。既にあれば `.transcript (2).txt` のように連番を付ける（REQ-TRX-FILE-05） | `TranscriptionService.BuildAvailableTranscriptPath` |
 | 録音のメタデータ | 音声（改名後）または `.transcript.txt` と同名の `.json`（`会議名` / `実施日時` / `参加者`）。ファイル文字起こしでは入力ファイルと同じ stem の `.json` を読み込み、既存の `.json` は更新する（REQ-TRX-FILE-19） | `RecordingMetadataFile.Write` / `TryRead` / `Update` |
 | Whisper モデル | 既定 `%APPDATA%\AudioCaptureApp\models\ggml-small.bin`（ユーザー変更可）。登録一覧は `settings.json` の `WhisperModelList` | `AppSettings.WhisperModelPath` / `WhisperModelList` |
 

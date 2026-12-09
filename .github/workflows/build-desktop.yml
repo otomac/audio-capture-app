@@ -95,6 +95,18 @@ jobs:
           /p:CoverletOutput="./TestResults/coverage/"
           /p:CoverletOutputFormat="cobertura"
 
+      # タイトルバーのバージョンに付ける印 (T216)。リリースは release (印なし)、それ以外は ci-<実行番号>。
+      # 指定しないビルド (ローカル・上の G1) は dev になる (AudioCaptureApp.csproj)。
+      - name: Decide build label
+        id: label
+        shell: pwsh
+        run: |
+          $label = if ($env:GITHUB_REF -like "refs/tags/release_*") { "release" } else { "ci-$($env:GITHUB_RUN_NUMBER)" }
+          "app_build_label=$label" >> $env:GITHUB_OUTPUT
+          "AppBuildLabel: $label"
+
+      # 単一ファイルで発行する (T205)。Whisper の runtimes\ と libmp3lame.*.dll だけは exe に入れず隣に置く
+      # (AudioCaptureApp.csproj の KeepNativeRuntimesBesideSingleFile)。
       - name: Publish desktop app
         shell: pwsh
         run: >
@@ -102,6 +114,9 @@ jobs:
           -c $env:CONFIGURATION
           -r $env:RUNTIME
           --self-contained $env:SELF_CONTAINED
+          /p:PublishSingleFile=true
+          /p:IncludeNativeLibrariesForSelfExtract=true
+          /p:AppBuildLabel=${{ steps.label.outputs.app_build_label }}
           /p:DebugType=None
           /p:DebugSymbols=false
           -o "./publish"
@@ -113,8 +128,10 @@ jobs:
         shell: pwsh
         run: |
           $appName = Split-Path $env:APP_PROJECT_PATH -LeafBase
-          $version = if ($env:GITHUB_REF -like "refs/tags/*") {
-            $env:GITHUB_REF.Substring(10)
+          # リリースは VERSION の値で名付ける (T207)。タグと一致することは先頭のステップで確かめ済み。
+          # 例: AudioCaptureApp-2026.09.23-win-x64.zip（タグ名の release_ は入れない）
+          $version = if ($env:GITHUB_REF -like "refs/tags/release_*") {
+            (Get-Content -LiteralPath ./VERSION -Raw).Trim()
           } else {
             "ci-$($env:GITHUB_RUN_NUMBER)"
           }

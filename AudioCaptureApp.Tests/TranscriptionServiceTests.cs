@@ -102,25 +102,128 @@ public class TranscriptionServiceTests
 
     // --- チャンクの確定契機 (T117 / T120 / T129) ---
     //
-    // 契機は 3 つ。①上限（遅れていなければ 10 秒、遅れていれば 20 秒）までたまった
+    // 契機は 3 つ。①上限（遅れていなければ LiveChunkMaxSeconds = 既定 6 秒、遅れていれば 20 秒）までたまった
     // ②末尾に発話終了とみなせる無音が積まれた ③供給が途絶えた。この優先順で判定する（REQ-TRX-LIVE-04）。
 
-    private const int Threshold = 16000 * 20;   // BufferThresholdSamples（遅れているときの上限）
-    private const int LiveChunk = 16000 * 10;   // LiveChunkSamples（遅れていないときの上限。T190）
-    private const int Endpoint = 16000 * 2;     // 既定 MergeGapSeconds = 2.0 秒
+    private const int Threshold = 16000 * 20;      // BufferThresholdSamples（遅れているときの上限）
+    private const int LiveChunk = 16000 * 6;       // LiveChunkOptions.Default.MaxChunkSeconds（遅れていないときの上限。ADR-0009）
+    private const int Endpoint = 16000 * 8 / 10;   // LiveChunkOptions.Default.EndpointSilenceSeconds（0.8 秒。ADR-0009）
 
     /// <summary>供給が続いている（最後のパケットを受け取った直後）状態。</summary>
     private static readonly TimeSpan Supplying = TimeSpan.Zero;
 
     private static readonly double Rms = SilenceCutOptions.Default.RmsThreshold;
 
+    // --- 音源ごとに交互に処理する (REQ-TRX-LIVE-04 / T204) ---
+
+    /// <summary>
+    /// 音源ごとの残りチャンク数と 1 チャンクの処理時間（秒）を持ち、処理した順に音源名を記録する。
+    /// 時計は処理時間の分だけ進む（実時間は使わない）。
+    /// </summary>
+    private static List<string> RunRoundRobin(
+        Dictionary<string, int> remaining, Dictionary<string, double> costSeconds,
+        Func<bool>? shouldContinue = null, Action<string, Dictionary<string, int>>? onProcessed = null)
+    {
+        var order = new List<string>();
+        var clock = TimeSpan.Zero;
+        TranscriptionService.ProcessRoundRobin(
+            remaining.Keys.ToList(),
+            source =>
+            {
+                if (remaining[source] == 0)
+                {
+                    return false;
+                }
+
+                remaining[source]--;
+                clock += TimeSpan.FromSeconds(costSeconds[source]);
+                order.Add(source);
+                onProcessed?.Invoke(source, remaining);
+                return true;
+            },
+            shouldContinue ?? (() => true),
+            TranscriptionService.RoundRobinTurnBudget,
+            () => clock);
+        return order;
+    }
+
+    [Fact]
+    public void ProcessRoundRobin_SpeechOnBothSources_AlternatesOneChunkEach()
+    {
+        // 発話のチャンクは 1 回で手番（1 秒）を使い切るので、1 チャンクずつ交代する
+        var order = RunRoundRobin(
+            new() { ["マイク"] = 2, ["スピーカー"] = 4 },
+            new() { ["マイク"] = 2.0, ["スピーカー"] = 2.0 });
+
+        Assert.Equal(["マイク", "スピーカー", "マイク", "スピーカー", "スピーカー", "スピーカー"], order);
+    }
+
+    [Fact]
+    public void ProcessRoundRobin_SourceFallingBehind_DoesNotStarveTheOther()
+    {
+        // スピーカーは処理するたびに次のチャンクが溜まる（実時間より遅れている）。取り出せる限り同じ音源を
+        // 処理し続けると、マイクに順番が回らない（T204 の実測で 144 秒分が未処理のまま停止を迎えた）
+        int refills = 0;
+        var order = RunRoundRobin(
+            new() { ["スピーカー"] = 1, ["マイク"] = 3 },
+            new() { ["スピーカー"] = 4.0, ["マイク"] = 2.0 },
+            onProcessed: (source, remaining) =>
+            {
+                if (source == "スピーカー" && refills < 10)
+                {
+                    remaining["スピーカー"]++;
+                    refills++;
+                }
+            });
+
+        Assert.Equal(["スピーカー", "マイク", "スピーカー", "マイク", "スピーカー", "マイク"], order.Take(6));
+    }
+
+    [Fact]
+    public void ProcessRoundRobin_SilentChunks_CatchUpWithinOneTurn()
+    {
+        // 無音のチャンクは Whisper を呼ばずほぼ 0 秒で済む。重い音源と 1 チャンクずつ交代させると、
+        // 無音の音源も同じ速さでしか進めず、停止時の残りに無音が積み上がる（T204 の実測で 78 秒分）
+        var order = RunRoundRobin(
+            new() { ["スピーカー"] = 2, ["マイク"] = 5 },
+            new() { ["スピーカー"] = 4.0, ["マイク"] = 0.0 });
+
+        Assert.Equal(["スピーカー", "マイク", "マイク", "マイク", "マイク", "マイク", "スピーカー"], order);
+    }
+
+    [Fact]
+    public void ProcessRoundRobin_ShortChunks_ShareTurnByTime()
+    {
+        // 1 チャンク 0.3 秒なら、手番の 1 秒に達する 4 チャンク目で交代する
+        var order = RunRoundRobin(
+            new() { ["マイク"] = 5, ["スピーカー"] = 5 },
+            new() { ["マイク"] = 0.3, ["スピーカー"] = 0.3 });
+
+        Assert.Equal(
+            ["マイク", "マイク", "マイク", "マイク", "スピーカー", "スピーカー", "スピーカー", "スピーカー", "マイク", "スピーカー"],
+            order);
+    }
+
+    [Fact]
+    public void ProcessRoundRobin_StopRequested_StopsBeforeNextChunk()
+    {
+        int calls = 0;
+        var order = RunRoundRobin(
+            new() { ["マイク"] = 5, ["スピーカー"] = 5 },
+            new() { ["マイク"] = 2.0, ["スピーカー"] = 2.0 },
+            shouldContinue: () => calls++ < 3);
+
+        // 3 回目の処理の後に停止要求が来たら、次のチャンクは取り出さない
+        Assert.Equal(["マイク", "スピーカー", "マイク"], order);
+    }
+
     [Fact]
     public void ChunkTakeCount_ReachedLiveChunk_TakesExactlyLiveChunk()
     {
-        // 遅れていなければ、話し続けていても 10 秒分で確定する（T190）
+        // 遅れていなければ、話し続けていても上限（既定 6 秒）分で確定する（T190 / ADR-0009）
         Assert.Equal(
             LiveChunk,
-            TranscriptionService.ChunkTakeCount(LiveChunk, Supplying, 0, Endpoint));
+            TranscriptionService.ChunkTakeCount(LiveChunk, Supplying, 0, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -130,7 +233,7 @@ public class TranscriptionServiceTests
         Assert.Equal(
             LiveChunk,
             TranscriptionService.ChunkTakeCount(
-                Threshold * 6, TimeSpan.FromSeconds(600), null, Endpoint));
+                Threshold * 6, TimeSpan.FromSeconds(600), null, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -139,7 +242,7 @@ public class TranscriptionServiceTests
         // 末尾無音の契機が同時に成立していても、上限（①）を優先する
         Assert.Equal(
             LiveChunk,
-            TranscriptionService.ChunkTakeCount(LiveChunk + 1, Supplying, Endpoint, Endpoint));
+            TranscriptionService.ChunkTakeCount(LiveChunk + 1, Supplying, Endpoint, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -148,7 +251,7 @@ public class TranscriptionServiceTests
         // まだ溜め続けるべき状態（発話の途中）
         Assert.Equal(
             0,
-            TranscriptionService.ChunkTakeCount(LiveChunk - 1, Supplying, 0, Endpoint));
+            TranscriptionService.ChunkTakeCount(LiveChunk - 1, Supplying, 0, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -159,7 +262,7 @@ public class TranscriptionServiceTests
 
         Assert.Equal(
             buffered,
-            TranscriptionService.ChunkTakeCount(buffered, Supplying, Endpoint, Endpoint));
+            TranscriptionService.ChunkTakeCount(buffered, Supplying, Endpoint, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -167,7 +270,7 @@ public class TranscriptionServiceTests
     {
         Assert.Equal(
             0,
-            TranscriptionService.ChunkTakeCount(16000 * 5, Supplying, Endpoint - 1, Endpoint));
+            TranscriptionService.ChunkTakeCount(16000 * 5, Supplying, Endpoint - 1, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -177,7 +280,7 @@ public class TranscriptionServiceTests
         // 有声区間 0 件として Whisper を呼ばずに捨てられる
         Assert.Equal(
             0,
-            TranscriptionService.ChunkTakeCount(LiveChunk - 1, Supplying, null, Endpoint));
+            TranscriptionService.ChunkTakeCount(LiveChunk - 1, Supplying, null, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -186,19 +289,19 @@ public class TranscriptionServiceTests
         // MergeGapSeconds に 0 を設定されても、有声のまま（発話の途中で）確定しない
         Assert.Equal(
             0,
-            TranscriptionService.ChunkTakeCount(16000 * 5, Supplying, 0, 0));
+            TranscriptionService.ChunkTakeCount(16000 * 5, Supplying, 0, 0, LiveChunk));
     }
 
     [Fact]
     public void ChunkTakeCount_SupplyIdleAtThreshold_TakesWholeBuffer()
     {
         // 報告事象（T120）の再現条件: 上限に届く前にミュートされ、次のパケットが来ない
-        const int buffered = 16000 * 8;
+        const int buffered = 16000 * 5;
 
         Assert.Equal(
             buffered,
             TranscriptionService.ChunkTakeCount(
-                buffered, TranscriptionService.StaleSupplyIdle, null, Endpoint));
+                buffered, TranscriptionService.StaleSupplyIdle, null, Endpoint, LiveChunk));
     }
 
     [Fact]
@@ -211,7 +314,8 @@ public class TranscriptionServiceTests
                 TranscriptionService.MinTailSamples - 1,
                 TimeSpan.FromSeconds(600),
                 null,
-                Endpoint));
+                Endpoint,
+                LiveChunk));
     }
 
     [Fact]
@@ -219,7 +323,7 @@ public class TranscriptionServiceTests
     {
         Assert.Equal(
             0,
-            TranscriptionService.ChunkTakeCount(0, TimeSpan.FromSeconds(600), null, Endpoint));
+            TranscriptionService.ChunkTakeCount(0, TimeSpan.FromSeconds(600), null, Endpoint, LiveChunk));
     }
 
     // --- 遅れているときは早期確定しない (T175 / REQ-TRX-LIVE-13) ---
@@ -232,17 +336,17 @@ public class TranscriptionServiceTests
         Assert.Equal(
             0,
             TranscriptionService.ChunkTakeCount(
-                16000 * 5, Supplying, Endpoint, Endpoint, behind: true));
+                16000 * 5, Supplying, Endpoint, Endpoint, LiveChunk, behind: true));
     }
 
     [Fact]
     public void ChunkTakeCount_BehindAndOverLiveChunk_WaitsFor20Seconds()
     {
-        // 遅れているときは 10 秒で切らず、20 秒たまるまで待つ（T190。短い呼び出しは割高）
+        // 遅れているときは上限（既定 6 秒）で切らず、20 秒たまるまで待つ（T190。短い呼び出しは割高）
         Assert.Equal(
             0,
             TranscriptionService.ChunkTakeCount(
-                Threshold - 1, Supplying, 0, Endpoint, behind: true));
+                Threshold - 1, Supplying, 0, Endpoint, LiveChunk, behind: true));
     }
 
     [Fact]
@@ -252,7 +356,7 @@ public class TranscriptionServiceTests
         Assert.Equal(
             Threshold,
             TranscriptionService.ChunkTakeCount(
-                Threshold * 6, Supplying, 0, Endpoint, behind: true));
+                Threshold * 6, Supplying, 0, Endpoint, LiveChunk, behind: true));
     }
 
     [Fact]
@@ -261,7 +365,7 @@ public class TranscriptionServiceTests
         Assert.Equal(
             Threshold,
             TranscriptionService.ChunkTakeCount(
-                Threshold, Supplying, 0, Endpoint, behind: true));
+                Threshold, Supplying, 0, Endpoint, LiveChunk, behind: true));
     }
 
     [Fact]
@@ -273,7 +377,7 @@ public class TranscriptionServiceTests
         Assert.Equal(
             buffered,
             TranscriptionService.ChunkTakeCount(
-                buffered, TranscriptionService.StaleSupplyIdle, null, Endpoint, behind: true));
+                buffered, TranscriptionService.StaleSupplyIdle, null, Endpoint, LiveChunk, behind: true));
     }
 
     // --- 遅れの判定は全ソースの滞留で行う (T183 / REQ-TRX-LIVE-13) ---
@@ -297,7 +401,7 @@ public class TranscriptionServiceTests
         var state = StateWithSpeech(16000 * 5, Endpoint);
 
         var chunk = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default,
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default,
             TranscriptionService.BufferedSamples(state));
 
         Assert.NotNull(chunk);
@@ -313,7 +417,7 @@ public class TranscriptionServiceTests
         long pending = TranscriptionService.BufferedSamples(state) + Backlog;
 
         var chunk = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default, pending);
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default, pending);
 
         Assert.Null(chunk);
         Assert.Equal(16000 * 5 + Endpoint, state.Pcm16kBuffer.Count);
@@ -322,16 +426,106 @@ public class TranscriptionServiceTests
     [Fact]
     public void TakeNextChunk_NotBehindAndTalkingContinuously_TakesLiveChunk()
     {
-        // 話し続けて 12 秒分たまった。遅れていなければ 10 秒分で確定し、残りは次へ回す（T190）
+        // 話し続けて 12 秒分たまった。遅れていなければ既定の 6 秒分で確定し、残りは次へ回す（T190 / ADR-0009）
         var state = StateWithSpeech(16000 * 12, 0);
 
         var chunk = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default,
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default,
             TranscriptionService.BufferedSamples(state));
 
         Assert.NotNull(chunk);
         Assert.Equal(LiveChunk, chunk.Samples.Length);
-        Assert.Equal(16000 * 2, state.Pcm16kBuffer.Count);
+        Assert.Equal((16000 * 12) - LiveChunk, state.Pcm16kBuffer.Count);
+    }
+
+    // --- ライブの区切りは設定で変えられる (REQ-CFG-15 / ADR-0009) ---
+
+    [Fact]
+    public void LiveChunkOptions_Default_IsSixSecondsAndPointEight()
+    {
+        // T199 で合格した構成（small-q5_1 × 6 秒 × 0.8 秒）
+        Assert.Equal(LiveChunk, (int)(LiveChunkOptions.Default.MaxChunkSeconds * 16000));
+        Assert.Equal(Endpoint, (int)(LiveChunkOptions.Default.EndpointSilenceSeconds * 16000));
+    }
+
+    [Fact]
+    public void ChunkTakeCount_LimitArgumentIsUsed()
+    {
+        // 上限は定数ではなく引数で決まる。10 秒を渡せば ADR-0007 の構成と同じく 10 秒で切る
+        Assert.Equal(0, TranscriptionService.ChunkTakeCount(16000 * 9, Supplying, 0, Endpoint, 16000 * 10));
+        Assert.Equal(16000 * 10, TranscriptionService.ChunkTakeCount(16000 * 12, Supplying, 0, Endpoint, 16000 * 10));
+    }
+
+    [Fact]
+    public void ChunkTakeCount_LimitOverThreshold_StillCapsAt20Seconds()
+    {
+        // 1 回の Whisper 呼び出しは、遅れていなくても 20 秒分が上限（REQ-TRX-LIVE-10）
+        Assert.Equal(
+            Threshold,
+            TranscriptionService.ChunkTakeCount(Threshold * 3, Supplying, 0, Endpoint, Threshold * 2));
+    }
+
+    [Fact]
+    public void ChunkTakeCount_NonPositiveLimit_DoesNotTakeEmptyChunks()
+    {
+        // 上限に 0 が渡っても、0 サンプルのチャンクを毎回返し続けない（最小の 1 秒で切る）
+        Assert.Equal(
+            TranscriptionService.MinWhisperSamples,
+            TranscriptionService.ChunkTakeCount(16000 * 3, Supplying, 0, Endpoint, 0));
+    }
+
+    [Fact]
+    public void TakeNextChunk_CustomLimit_TakesConfiguredLength()
+    {
+        // settings.json で 10 秒に戻せば、話し続けて 12 秒たまったときに 10 秒で切る
+        var state = StateWithSpeech(16000 * 12, 0);
+
+        var chunk = TranscriptionService.TakeNextChunk(
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, new LiveChunkOptions(10.0, 2.0),
+            TranscriptionService.BufferedSamples(state));
+
+        Assert.NotNull(chunk);
+        Assert.Equal(16000 * 10, chunk.Samples.Length);
+    }
+
+    [Fact]
+    public void TakeNextChunk_SilenceShorterThanLiveEndpoint_Waits()
+    {
+        // 話し終えて 0.5 秒。既定の 0.8 秒に届いていないので、まだ確定しない
+        var state = StateWithSpeech(16000 * 3, 16000 / 2);
+
+        var chunk = TranscriptionService.TakeNextChunk(
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default,
+            TranscriptionService.BufferedSamples(state));
+
+        Assert.Null(chunk);
+    }
+
+    [Fact]
+    public void TakeNextChunk_EndpointUsesLiveSettingNotMergeGap()
+    {
+        // 話し終えて 1 秒。無音カットの MergeGapSeconds（2.0 秒）ではなく、ライブの 0.8 秒で確定する（ADR-0009）
+        var state = StateWithSpeech(16000 * 3, 16000);
+
+        var chunk = TranscriptionService.TakeNextChunk(
+            state, state.BufferEndElapsed, new SilenceCutOptions(0.01, 2.0, 0.2), LiveChunkOptions.Default,
+            TranscriptionService.BufferedSamples(state));
+
+        Assert.NotNull(chunk);
+        Assert.Equal(16000 * 4, chunk.Samples.Length);
+    }
+
+    [Fact]
+    public void TakeNextChunk_LongerLiveEndpoint_Waits()
+    {
+        // 同じ 1 秒の無音でも、ライブの発話終了を 2.0 秒にすれば確定しない（MergeGapSeconds は 0.5 秒でも効かない）
+        var state = StateWithSpeech(16000 * 3, 16000);
+
+        var chunk = TranscriptionService.TakeNextChunk(
+            state, state.BufferEndElapsed, new SilenceCutOptions(0.01, 0.5, 0.2), new LiveChunkOptions(6.0, 2.0),
+            TranscriptionService.BufferedSamples(state));
+
+        Assert.Null(chunk);
     }
 
     [Fact]
@@ -342,7 +536,7 @@ public class TranscriptionServiceTests
         long pending = TranscriptionService.BufferedSamples(state) + Backlog;
 
         var chunk = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default, pending);
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default, pending);
 
         Assert.Null(chunk);
     }
@@ -493,9 +687,9 @@ public class TranscriptionServiceTests
         state.BufferStartPosition = 16000 * 3;
 
         var first = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default, TranscriptionService.BufferedSamples(state));
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default, TranscriptionService.BufferedSamples(state));
         var second = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default, TranscriptionService.BufferedSamples(state));
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default, TranscriptionService.BufferedSamples(state));
 
         Assert.NotNull(first);
         Assert.NotNull(second);
@@ -513,7 +707,7 @@ public class TranscriptionServiceTests
         state.BufferStartPosition = 16500;
 
         var chunk = TranscriptionService.TakeNextChunk(
-            state, state.BufferEndElapsed, SilenceCutOptions.Default, TranscriptionService.BufferedSamples(state));
+            state, state.BufferEndElapsed, SilenceCutOptions.Default, LiveChunkOptions.Default, TranscriptionService.BufferedSamples(state));
 
         Assert.NotNull(chunk);
         Assert.Equal(500, chunk.StartPosition);

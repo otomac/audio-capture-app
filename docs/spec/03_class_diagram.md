@@ -57,6 +57,7 @@ classDiagram
         +FileTranscriptionViewModel FileTranscription
         +RecordingMetadataViewModel RecordingMetadata
         +LiveTranscriptViewModel LiveTranscript
+        +string WindowTitle
         +ObservableCollection~AudioDevice~ CaptureDevices
         +ObservableCollection~AudioDevice~ RenderDevices
         +AudioDevice SelectedCaptureDevice
@@ -105,6 +106,7 @@ classDiagram
         event LiveTranscriptRequested
         event SettingsRequested
         event RecordingMetadataRequested
+        event SilenceWarningRequested
     }
 
     class SettingsViewModel {
@@ -274,6 +276,7 @@ classDiagram
         -Thread _thread
         +bool IsModelLoaded
         +SilenceCutOptions SilenceCut
+        +LiveChunkOptions LiveChunking
         +string LiveLanguage
         +bool MetricsLogEnabled
         +long CurrentSessionId
@@ -302,6 +305,7 @@ classDiagram
         +SplitVoicedRegions(float[], SilenceCutOptions) IReadOnlyList~VoicedRegion~
         +AppendTranscriptLines(string, IReadOnlyList~string~) string
         +BuildTranscriptPath(string) string
+        +BuildAvailableTranscriptPath(string, string?, Func~string,bool~) string$
         +TryGetAudioDuration(string, out TimeSpan) bool$
         +AudioContextFor(double) int$
         +NextProvisionalInterval(double, ProvisionalOptions) double$
@@ -394,6 +398,13 @@ classDiagram
         +SilenceCutOptions Default$
     }
 
+    class LiveChunkOptions {
+        <<sealed record>>
+        +double MaxChunkSeconds
+        +double EndpointSilenceSeconds
+        +LiveChunkOptions Default$
+    }
+
     class FileTranscriptionProgress {
         <<readonly record struct>>
         +string Phase
@@ -415,6 +426,7 @@ classDiagram
         <<sealed record>>
         +FileTranscriptionOutcome Outcome
         +string? Message
+        +string? OutputPath
     }
 
     class TranscriptionLanguage {
@@ -478,11 +490,33 @@ classDiagram
         +Update(string, RecordingMetadata)$
     }
 
+    class AppVersionInfo {
+        <<static>>
+        +string AppTitle$
+        +string Version$
+        +Read(Assembly) string$
+        +FormatTitle(string) string$
+    }
+
     class AutoStartTrigger {
         -TimeSpan _sustained
         +Observe(double, TimeSpan, bool) bool
         +Reset()
         +NotifyStopped()
+    }
+
+    class SilenceWarningOptions {
+        <<sealed record>>
+        +bool Enabled
+        +TimeSpan Duration
+        +double ThresholdDb
+    }
+
+    class SilenceWarningTrigger {
+        -TimeSpan _silentFor
+        -bool _warned
+        +Observe(double, double, TimeSpan, bool) bool
+        +Reset()
     }
 
     class SpeakerCountOption {
@@ -534,6 +568,8 @@ classDiagram
         +double SilenceRmsThreshold
         +double SilenceMergeGapSeconds
         +double VoicedPaddingSeconds
+        +double LiveChunkMaxSeconds
+        +double LiveEndpointSilenceSeconds
         +bool SpeakerDiarizationEnabled
         +string SpeakerSegmentationModelPath
         +string SpeakerEmbeddingModelPath
@@ -625,6 +661,7 @@ classDiagram
 
     TranscriptionService "1" --> "*" AudioSourceType : キー
     TranscriptionService "1" --> "1" SilenceCutOptions : SilenceCut
+    TranscriptionService "1" --> "1" LiveChunkOptions : LiveChunking
     TranscriptionService ..> VoicedRegion : SplitVoicedRegions が返す
     TranscriptionService ..> SpeakerDiarizationService : TranscribeFileAsync の引数（保持も破棄もしない）
     TranscriptionService ..> TranscriptDiarizationMerger : Merge を呼ぶ
@@ -642,7 +679,10 @@ classDiagram
     RecordingMetadataViewModel ..> RecordingMetadataFile : JSON の書き出し・名前の整形
     FileTranscriptionViewModel ..> RecordingMetadataFile : 既存の JSON の読み込み・更新
     RecordingMetadataFile ..> RecordingMetadata : 書き出す・読み込む
+    MainViewModel ..> AppVersionInfo : タイトルにバージョンを付ける（REQ-VER-01）
     AutoStartTrigger "1" --> "1" AutoStartOptions
+    MainViewModel "1" --> "1" SilenceWarningTrigger : メーターの 50ms タイマーで Observe（REQ-REC-14）
+    SilenceWarningTrigger "1" --> "1" SilenceWarningOptions
 
     MainViewModel "1" --> "0..1" SpeakerDiarizationService : 設定で有効なときだけ生成し Dispose する
 

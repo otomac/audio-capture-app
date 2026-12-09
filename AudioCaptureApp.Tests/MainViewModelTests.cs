@@ -341,6 +341,50 @@ public class MainViewModelTests
         Assert.Null(message);
     }
 
+    // --- 中止を待っている間の終了 (REQ-TRX-FILE-14 / T212) ---
+
+    [Fact]
+    public void ForceCloseConfirmationMessage_WaitingForFileTranscription_OffersToQuitWithoutWaiting()
+    {
+        // 中止の完了を待っている間にもう一度閉じたら、待たずに終える道を出す（実測で 86 秒、何も起きなかった）
+        var message = MainViewModel.ForceCloseConfirmationMessage(isTranscribingFile: true);
+
+        Assert.NotNull(message);
+        Assert.Contains("待たずに終了しますか", message, StringComparison.Ordinal);
+        Assert.Contains("残ることがあります", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ForceCloseConfirmationMessage_NotTranscribingFile_ReturnsNull()
+    {
+        // 録音の停止処理中は「打ち切り」ボタンがあるので出さない
+        Assert.Null(MainViewModel.ForceCloseConfirmationMessage(isTranscribingFile: false));
+    }
+
+    [Fact]
+    public void ShutdownWaitingStatus_TellsHowToQuitWithoutWaiting()
+    {
+        Assert.Contains("中止を待っています", MainViewModel.ShutdownWaitingForFileTranscriptionStatus, StringComparison.Ordinal);
+        Assert.Contains("もう一度閉じると", MainViewModel.ShutdownWaitingForFileTranscriptionStatus, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]   // 推論がまだ動いている。破棄するとプロセスが落ちる（T117 と同じ規則）
+    public void ShouldDisposeInferenceServices_OnlyWhenFileTranscriptionFinished(bool isTranscribingFile, bool expected)
+    {
+        Assert.Equal(expected, MainViewModel.ShouldDisposeInferenceServices(isTranscribingFile));
+    }
+
+    [Fact]
+    public void MainStatusForCancel_PrefixesWhatIsBeingCancelled()
+    {
+        // ダイアログを閉じた後、メインウィンドウで何を待っているのか分かるようにする（REQ-TRX-FILE-14 ①）
+        var notice = FileTranscriptionViewModel.FileTranscriptionCancelNoticeFor(waitingForDiarization: true);
+
+        Assert.Equal($"ファイル文字起こし: {notice}", FileTranscriptionViewModel.MainStatusForCancel(notice));
+    }
+
     [Fact]
     public void CloseConfirmationMessage_Recording_AsksToStop()
     {
@@ -957,5 +1001,63 @@ public class MainViewModelTests
     public void IsSupportedAudioExtension_Unsupported_ReturnsFalse(string path)
     {
         Assert.False(FileTranscriptionViewModel.IsSupportedAudioExtension(path));
+    }
+
+    // --- レベルメーターの経過時間 (T214 / REQ-REC-12 / REQ-REC-14) ---
+
+    [Fact]
+    public void ClampMeterStep_WithinMax_ReturnsElapsedAsIs()
+    {
+        // タイマーの実際の間隔（約 62.5ms）は名目の 50ms に丸めず、そのまま足す
+        var elapsed = TimeSpan.FromMilliseconds(62.5);
+
+        Assert.Equal(elapsed, MainViewModel.ClampMeterStep(elapsed, MainViewModel.MaxAutoStartObserveStep));
+        Assert.Equal(elapsed, MainViewModel.ClampMeterStep(elapsed, MainViewModel.MaxSilenceObserveStep));
+    }
+
+    [Fact]
+    public void ClampMeterStep_LongerThanMax_ReturnsMax()
+    {
+        var stalled = TimeSpan.FromSeconds(2.4);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(100), MainViewModel.ClampMeterStep(stalled, MainViewModel.MaxAutoStartObserveStep));
+        Assert.Equal(TimeSpan.FromSeconds(1), MainViewModel.ClampMeterStep(stalled, MainViewModel.MaxSilenceObserveStep));
+    }
+
+    [Fact]
+    public void ClampMeterStep_Negative_ReturnsZero()
+    {
+        Assert.Equal(TimeSpan.Zero, MainViewModel.ClampMeterStep(TimeSpan.FromMilliseconds(-1), MainViewModel.MaxAutoStartObserveStep));
+    }
+
+    [Fact]
+    public void AutoStartStep_AfterUiStall_OneLoudTickDoesNotFillSustain()
+    {
+        // UI スレッドが 2.4 秒止まった直後の 1 回が大きな音でも、それだけでは累積 1 秒に届かない
+        var trigger = new AutoStartTrigger(AutoStartOptions.Default);
+        var step = MainViewModel.ClampMeterStep(TimeSpan.FromSeconds(2.4), MainViewModel.MaxAutoStartObserveStep);
+
+        Assert.False(trigger.Observe(0.0, step, canStart: true));
+        Assert.Equal(TimeSpan.FromMilliseconds(100), trigger.Sustained);
+    }
+
+    [Fact]
+    public void AutoStartStep_RealTimerInterval_FiresAfterSustainInRealTime()
+    {
+        // 62.5ms ごとに回るタイマーで、累積 1 秒は 16 回目（1.0 秒）で満ちる。
+        // 名目の 50ms で数えていたときは 20 回目（実時間 1.25 秒）だった（T214）
+        var trigger = new AutoStartTrigger(AutoStartOptions.Default);
+        var step = MainViewModel.ClampMeterStep(TimeSpan.FromMilliseconds(62.5), MainViewModel.MaxAutoStartObserveStep);
+
+        var ticks = 0;
+        var fired = false;
+        while (!fired && ticks < 100)
+        {
+            ticks++;
+            fired = trigger.Observe(0.0, step, canStart: true);
+        }
+
+        Assert.True(fired);
+        Assert.Equal(16, ticks);
     }
 }

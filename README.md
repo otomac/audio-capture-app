@@ -15,6 +15,7 @@ Windows向け音声キャプチャアプリ。WASAPI Shared Mode で入力デバ
 - 録音中に文字起こしが 1 分以上遅れると、ステータスバーに「文字起こしが N 分遅れています」と出ます。このマシンでの目安は**実時間の約 5.5 倍の速さ**（`small` / GPU）で、会議アプリなどが GPU を使っていると追いつかないことがあります。その場合は、より軽いモデルをライブ用に選ぶか、ライブ文字起こしを切って録音だけにし、あとから「音声ファイルから文字起こし」を使ってください
 - 録音停止後に会議名・実施日時・参加者を入力するダイアログが出ます。OK すると音声と同名の `.json`（`会議名` / `実施日時` / `参加者`）を保存し、会議名があればファイル名の末尾に `_会議名` を付けます（`.mp3` とライブ文字起こしの `.txt` の両方）。キャンセルすると何も残しません。「ファイルから文字起こし」ダイアログにも同じ 3 項目があり、入力すると `.transcript.txt` と同名の `.json` を書きます。メールアドレスで書いた参加者は `@` より前を名前にしてドメイン順に並べ、`settings.json` の `ParticipantDomainSortedLast` に書いたドメインを最後に回します
 - 録音の自動開始（任意）: 「設定…」→「マイクの音量で録音を自動で開始する」を ON にすると、話し始めると録音を始めます（既定 OFF。停止は自動化しません）。既定はマイクのレベルが **−15 dB 以上の時間が合計 1 秒**たまったときで、語と語の間の 0.3 秒までの切れ目は許容します。マイクが遠いなどで始まらないときは `settings.json` の `AutoStartThresholdDb` を −20 程度へ下げてください（`AutoStartSustainSeconds` / `AutoStartDipGraceSeconds` / `AutoStartCooldownSeconds` も調整できます）
+- 録音中にマイクとスピーカーの両方が **1 分間**無音（−50 dB 未満）のままだと、警告ダイアログが出ます（録音は止まりません）。デバイスの選び間違いやミュート、録音の途中で音が来なくなったことに気づけるようにするためです。時間としきい値は `settings.json` の `SilenceWarningSeconds` / `SilenceWarningThresholdDb` で変えられ、`SilenceWarningSeconds` を 0 にすると警告しません
 
 ### 文字起こし
 
@@ -22,8 +23,10 @@ Windows向け音声キャプチャアプリ。WASAPI Shared Mode で入力デバ
   - マイクとスピーカーの識別あり
   - ライブ文字起こしでは同一入力音声内の話者識別は無し
   - 文字起こし状況を表示できるサブウィンドウを表示可能（起動直後は非表示）
-  - **速報（字幕帯）:** 話している最中の粗い文字を、文字起こしウィンドウの下の字幕帯に 1〜2 秒遅れで出します。
-    「設定…」→「速報（字幕帯）」で速報用モデルを選ぶと動きます（推奨は `base`。CPU で動き、GPU は使いません。`tiny` は粗すぎて読めません）。
+  - **確定の区切り:** 確定の行（`.txt` に残る文）は、話し続けていれば 6 秒ごと、話し終えて 0.8 秒の無音が続いたところで出ます（このマシンの実測で、話してから p50 約 5 秒）。
+    `settings.json` の `LiveChunkMaxSeconds`（既定 `6.0`）/ `LiveEndpointSilenceSeconds`（既定 `0.8`）で変えられます（以前の `10` / `2.0` に戻すと行は長くまとまりますが、確定が遅くなります）
+  - **速報（字幕帯）:** 話している最中の粗い文字を、文字起こしウィンドウの下の字幕帯に 1〜2 秒遅れで出します。**既定は OFF です。**
+    「設定…」→「速報（字幕帯）」で「録音中に速報を出す」を ON にし、速報用モデルを選ぶと動きます（推奨は `base`。CPU で動き、GPU は使いません。`tiny` は粗すぎて読めません）。
     速報はファイルに書かず、確定した行が出るとその分の速報は字幕帯から消えます。既定ではスピーカーの音声にだけ出します
   - **用語集:** 「設定…」の「用語集」に人名・専門用語を 1 行に 1 語で書くと、ライブ文字起こしの確定の文に伝えます（直前の確定文とあわせて Whisper に渡します。先頭から 120 文字分まで）
   - 確定の行の先頭に Whisper が付けがちな `(山本)` のような話者名の付け札は取り除きます（実在しない名前が付くため。音声ファイルからの文字起こしも同じ）
@@ -94,7 +97,8 @@ Windows向け音声キャプチャアプリ。WASAPI Shared Mode で入力デバ
 - 以下を参考に、別途モデルファイルを取得してください
   1. https://github.com/ggml-org/whisper.cpp からリポジトリを clone または Zip ダウンロードする
   2. コマンドラインから、 `models/download-ggml-model.cmd <size>` を実行し、ファイルを取得する
-- `<size>` は `small` を推奨しますが、マシンスペックによって適切なモデルを選択してください
+- ライブ文字起こしには `<size>` = `small-q5_1`（約 190 MB）を推奨します（`small` を軽くしたもので、会議アプリと同時に使っても文字起こしが遅れにくい）。
+  音声ファイルからの文字起こしで質が要るときは、より大きいモデル（`large-v3-turbo` など）も登録してダイアログで選んでください。マシンスペックによって適切なモデルを選択してください
 - 取得したモデルは「設定…」→「モデル管理…」で名前を付けて登録します（複数登録でき、設定ウィンドウのドロップダウンで切り替えます。一覧で選ぶと名前の変更・「上へ」「下へ」での並び替えができ、並び順がそのままドロップダウンの順になります）。登録は `settings.json` の `WhisperModelList`（`ModelName` / `ModelPath` の配列）に保存され、旧バージョンの `WhisperModelPath` だけの設定は初回起動時に 1 件へ自動で移行されます
 
 ### sherpa-onnx モデルファイルの取得
@@ -212,8 +216,11 @@ dotnet run --project AudioCaptureApp
 ### 発行（スタンドアローン .exe）
 
 ```bash
-dotnet publish AudioCaptureApp/AudioCaptureApp.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
+dotnet publish AudioCaptureApp/AudioCaptureApp.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
+
+`publish` には `AudioCaptureApp.exe` のほかに `runtimes\`（Whisper の実行ランタイム）と `libmp3lame.*.dll` ができます。
+どちらも exe と同じフォルダに置いたまま使ってください（exe だけを移すと文字起こしと MP3 の保存が動きません）。
 
 ## 設定ファイル
 
