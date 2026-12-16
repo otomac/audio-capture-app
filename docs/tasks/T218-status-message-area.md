@@ -1,6 +1,6 @@
 # T218 — メッセージ欄を広げ、見切れたメッセージをツールチップで読めるようにする
 
-> **状態:** 進行中 — 2026-12-16
+> **状態:** 完了 — 2026-12-16
 > **台帳:** [docs/tasks/backlog.md](./backlog.md)
 
 ## 1. 目的
@@ -81,7 +81,7 @@
 ### グループ Z — 検証（必須・最後に置く）
 - [x] **Z1** `dotnet build AudioCaptureApp.slnx -c Debug` — 警告 0 件
 - [x] **Z2** `dotnet format AudioCaptureApp.slnx --verify-no-changes` — 差分なし
-- [ ] **Z3** `dotnet test AudioCaptureApp.slnx -c Debug` — 全件成功
+- [x] **Z3** `dotnet test AudioCaptureApp.slnx -c Debug` — 全件成功（Windows の CI で実行）
 - [x] **Z4** 仕様書（§4）の更新反映を読み直す
 
 ## 8. テスト一覧
@@ -117,15 +117,22 @@
 
 ---
 
-## 実行結果 (2026-12-16 途中)
+## 実行結果 (2026-12-16)
 
-作業環境は Linux のクラウドコンテナ（Windows ではない）。.NET SDK 10.0.116 を入れて実行した。
-WPF のプロジェクトを Linux でビルドするため、G1 / G2 だけ `EnableWindowsTargeting=true` を付けている
-（Windows では不要。解析の設定は同じ `Directory.Build.props` / `.editorconfig`）。
+作業環境は Linux のクラウドコンテナ（Windows ではない）で、.NET SDK 10.0.116 を入れて G1 / G2 を実行した。
+WPF のプロジェクトを Linux でビルドするため `EnableWindowsTargeting=true` を付けている（Windows では不要。
+解析の設定は同じ `Directory.Build.props` / `.editorconfig`）。G3 は Linux では動かない（テストホストが
+Windows にしか無い `Microsoft.WindowsDesktop.App` を要求する）ため、`build-desktop` ワークフローをこのブランチで
+手動実行し（windows-latest、コミット `53ee92b`、実行 ID 49746295203）、そこで 3 つとも確かめた。
 
-- `dotnet build` : 警告 0 件 / エラー 0 件（`--no-incremental` で全体を再ビルド）
-- `dotnet format`: 差分なし（終了コード 0。92 ファイル中 0 ファイル）
-- `dotnet test`  : **未実行（Linux では動かない）。** テストホストが `Microsoft.WindowsDesktop.App` を要求し、
-  このランタイムは Windows にしか無いため起動できない。CI（`build-desktop`、windows-latest）で実行して結果を記す
+| ゲート | Linux（ローカル） | Windows（CI） |
+|---|---|---|
+| `dotnet build` | 警告 0 件 / エラー 0 件（`--no-incremental`） | 警告 0 件 / エラー 0 件（Release） |
+| `dotnet format` | 差分なし（92 ファイル中 0） | 差分なし |
+| `dotnet test` | 実行できない | **577 件成功 / 0 件失敗 / 0 件スキップ** |
+
+- テスト件数は T216 の 573 件（T217 は `VERSION` だけの変更）から、本タスクで足した 4 件ぶん増えた。
 - 計画からの逸脱: なし
-
+- **機械で確認できていない点:** ステータスバーの見た目（2 行の並び・426px で下端まで過不足なく収まるか）と、
+  マウスを載せたときのツールチップの出方は、§11 のとおり Windows の実機で確かめる必要がある。
+  CI の発行物（Artifacts の `desktop-package`）で確かめられる。
