@@ -64,7 +64,7 @@
 ### グループ Z — 検証（必須・最後に置く）
 - [x] **Z1** `dotnet build AudioCaptureApp.slnx -c Debug` — 警告 0 件
 - [x] **Z2** `dotnet format AudioCaptureApp.slnx --verify-no-changes` — 差分なし
-- [ ] **Z3** `dotnet test AudioCaptureApp.slnx -c Debug` — 全件成功
+- [x] **Z3** `dotnet test AudioCaptureApp.slnx -c Debug` — 全件成功
 - [x] **Z4** 仕様書（§4）の更新反映を読み直す
 - [ ] **Z5** 実機の Windows で確かめる（下の §8 の手順）
 
@@ -88,3 +88,17 @@
 
 - `Topmost` を立てて下ろすと、前面にないアプリのウィンドウでも他のアプリより手前に出ること（Win32 の `SetWindowPos` の仕様。この環境では Windows で動かせないため**未検証**。§8 の手順で確かめる）
 - 親を持つ `MessageBox` は親より手前に出ること（Win32 の所有ウィンドウの仕様）
+
+---
+
+## 実行結果 (2026-12-16)
+
+この作業環境は Linux で、テストのホストが要る `Microsoft.WindowsDesktop.App` が無いため、G3 はローカルで動かせなかった。
+G1 / G2 はローカル（`EnableWindowsTargeting=true` を付けて）で、G1〜G3 はブランチ `claude/keen-knuth-b8yleb` に対して
+CI（`build-desktop`、windows-latest、Release 構成）を手動で走らせて確かめた。
+
+- `dotnet build` : 警告 0 件 / エラー 0 件（ローカル Debug・CI Release とも）
+- `dotnet format`: 差分なし（ローカル: 90 ファイル中 0 件を整形。CI も成功）
+- `dotnet test`  : 573 件成功 / 0 件失敗 / 0 件スキップ（CI 実行番号 137。ローカルでは動かせない）
+- 実機の Windows での確認（§8 の Z5）: **未実施**。CI 137 の成果物 `desktop-package`（`AudioCaptureApp-ci-137-win-x64.zip`）で確かめられる
+- 計画からの逸脱: ゲートの G3 を CI に任せたため、G3 の結果を見る前にコミット・push した（CI はブランチの push では走らず、手動で走らせるにはコミットが要るため）
