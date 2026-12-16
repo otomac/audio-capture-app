@@ -74,6 +74,9 @@
     <sys:Double x:Key="Size.MuteButtonWidth">78</sys:Double>
     <sys:Double x:Key="Size.RecordingStatusWidth">72</sys:Double>
     <sys:Double x:Key="Size.DiarizationPillWidth">132</sys:Double>
+    <!-- ステータスバー 1 行目（メッセージ専用。REQ-STATUS-01）の高さ。文言で高さを変えず、
+         ウィンドウの高さ（MainWindow.xaml）を寸法の和で決められるように固定する -->
+    <sys:Double x:Key="Size.StatusMessageHeight">20</sys:Double>
     <sys:Double x:Key="Size.MeterHeight">4</sys:Double>
 
 </ResourceDictionary>
