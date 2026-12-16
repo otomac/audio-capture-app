@@ -153,6 +153,7 @@ public partial class MainWindow : Window, IDisposable
     /// 無音が続いたときの警告（REQ-REC-14）。録音は止めない。
     /// 要求はレベルメーターのタイマーの中から来るので、タイマーの処理を抜けてから出す
     /// （タイマーの中で入れ子のメッセージループを回さない）。
+    /// 録音中は別のアプリが前面にあることが多いので、親であるこのウィンドウを手前に出してから出す（T218）。
     /// </summary>
     private void ShowSilenceWarning(string message)
     {
@@ -161,6 +162,7 @@ public partial class MainWindow : Window, IDisposable
             _viewModel.IsModalDialogOpen = true;
             try
             {
+                BringToFront();
                 MessageBox.Show(this, message, "音声キャプチャ", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
@@ -168,6 +170,27 @@ public partial class MainWindow : Window, IDisposable
                 _viewModel.IsModalDialogOpen = false;
             }
         });
+    }
+
+    /// <summary>
+    /// このウィンドウを他のアプリのウィンドウより手前に出す。最前面に固定はしない（REQ-REC-14 / T218）。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Window.Topmost"/> を下ろすと、最前面固定でないウィンドウの中でいちばん上に置かれる
+    /// （Win32 の <c>SetWindowPos</c> の <c>HWND_NOTOPMOST</c>）。並び順の変更は、前面にないアプリにも許されている。
+    /// 親を持つダイアログは親より手前に出るので、この後に出す <c>MessageBox</c> も他のアプリより手前になる。
+    /// 入力先（アクティブ）は移さない — 会議のチャットに打ち込んでいる Enter でダイアログが閉じないよう、<c>MessageBox</c> に任せる。
+    /// メインウィンドウは最大化できない（<c>ResizeMode="CanMinimize"</c>）ので、最小化からは <c>Normal</c> に戻せばよい。
+    /// </remarks>
+    private void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Topmost = true;
+        Topmost = false;
     }
 
     /// <summary>
