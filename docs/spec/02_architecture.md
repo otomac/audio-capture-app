@@ -28,6 +28,8 @@ graph TB
         WMW["WhisperModelsWindow"]
         RMW["RecordingMetadataWindow"]
         LMC["LevelMeterControl"]
+        TTT["TrimmedTextToolTip
+(添付プロパティ)"]
         STY["Styles/Theme.xaml
 Styles/Controls.xaml"]
     end
@@ -79,6 +81,7 @@ Styles/Controls.xaml"]
     RMW -->|"DataContext"| RMVM
     MW --> LMC
     LMC -->|"Level (dB) バインド"| MVM
+    MW -->|"ステータスメッセージに付ける"| TTT
 
     MVM -->|"生成・保持"| SVM
     MVM -->|"生成・保持"| FTVM
@@ -110,10 +113,11 @@ Styles/Controls.xaml"]
 
 ### 各層の責務
 
-- **View層**（`MainWindow.xaml(.cs)`, `FileTranscriptionOptionsWindow`, `LiveTranscriptWindow`, `SettingsWindow`, `WhisperModelsWindow`, `RecordingMetadataWindow`, `Controls/LevelMeterControl`, `Styles/`）
+- **View層**（`MainWindow.xaml(.cs)`, `FileTranscriptionOptionsWindow`, `LiveTranscriptWindow`, `SettingsWindow`, `WhisperModelsWindow`, `RecordingMetadataWindow`, `Controls/LevelMeterControl`, `Controls/TrimmedTextToolTip`, `Styles/`）
   UI 表示とユーザー操作の受け付け。ドラッグ＆ドロップのイベントハンドリングと、それぞれの ViewModel へのバインディングのみを持ち、業務ロジックは持たない。
   補助ウィンドウ（`FileTranscriptionOptionsWindow` / `LiveTranscriptWindow` / `SettingsWindow` / `WhisperModelsWindow` / `RecordingMetadataWindow`）は**自前の状態を持たず**、`MainViewModel` が保持するそれぞれの ViewModel（子）を `DataContext` にする。生成・表示・アクティブ化は `MainWindow` のコードビハインドが行い（`WhisperModelsWindow` だけは、モーダルな `SettingsWindow` の上に出すため `SettingsWindow` のコードビハインドが生成し `Owner` にする）、ViewModel は「開いてほしい」を `FileTranscriptionRequested` / `LiveTranscriptRequested` / `SettingsRequested` / `RecordingMetadataRequested`（`MainViewModel`）と `WhisperModelsRequested`（`SettingsViewModel`）のイベントで通知するだけである（依存方向 View → ViewModel を守るため）。詳細と根拠は [ADR-0008](../adr/0008-per-window-viewmodels.md)（イベントと生成の規則は [ADR-0002](../adr/0002-secondary-windows-share-mainviewmodel.md) から引き継いだもの）。
   `Styles/` は `App.xaml` の `MergedDictionaries` から読み込む `ResourceDictionary` で、コントロールの `Style` と `ControlTemplate` だけを持つ。UI ライブラリは導入していない（`CLAUDE.md`「ライブラリ追加は個別承認制」）。
+  `Controls/TrimmedTextToolTip` は `TextBlock` に付ける添付プロパティで、文字列が省略表示されたときだけ全文をツールチップで出す（REQ-STATUS-02。いまはステータスメッセージにだけ付けている）。表示の都合だけを扱い、ViewModel には何も求めない。
 - **ViewModel層**（`ViewModels/*ViewModel*.cs`）
   UI 状態（録音中／設定値／進捗等）の保持、コマンド（`[RelayCommand]`）によるユーザー操作のハンドリング、Service 層の呼び出しオーケストレーション、`DispatcherTimer` による定期更新（メーター 50ms／経過時間 1s）を担う。
   **ウィンドウ 1 枚に ViewModel 1 つ**で、`MainViewModel`（メインウィンドウ）が親として子を 1 度だけ生成し、アプリの終了まで保持する（[ADR-0008](../adr/0008-per-window-viewmodels.md)）。

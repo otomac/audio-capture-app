@@ -45,6 +45,16 @@ classDiagram
         -UpdateMeter()
     }
 
+    class TrimmedTextToolTip {
+        <<static>>
+        +DependencyProperty IsEnabledProperty$
+        +GetIsEnabled(DependencyObject) bool$
+        +SetIsEnabled(DependencyObject, bool)$
+        -OnToolTipOpening(object, ToolTipEventArgs)$
+        ~ExceedsWidth(string, Typeface, double, TextFormattingMode, double, double) bool$
+        ~MeasureTextWidth(string, Typeface, double, TextFormattingMode, double) double$
+    }
+
     %% ==================== ViewModel層 ====================
     class MainViewModel {
         <<ObservableObject>>
@@ -634,6 +644,7 @@ classDiagram
     MainWindow ..> InverseBoolConverter : IsEnabled 反転バインド
     MainWindow "1" --> "2" LevelMeterControl : 配置
     LevelMeterControl ..> MainViewModel : Level (dB) バインド
+    MainWindow ..> TrimmedTextToolTip : ステータスメッセージの全文ツールチップ
 
     MainWindow "1" ..> "0..1" FileTranscriptionOptionsWindow : ShowDialog (Owner)
     MainWindow "1" ..> "0..1" LiveTranscriptWindow : Show (Owner)

@@ -7,7 +7,7 @@
         xmlns:controls="clr-namespace:AudioCaptureApp.Controls"
         mc:Ignorable="d"
         Title="{Binding WindowTitle}"
-        Width="480" Height="404"
+        Width="480" Height="426"
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True"
@@ -201,24 +201,28 @@
             </Border>
         </StackPanel>
 
-        <!-- ===== ステータスバー ===== -->
+        <!-- ===== ステータスバー =====
+             REQ-STATUS-01: 2 行に分ける。1 行目はメッセージ専用で幅いっぱいを使い、
+             2 行目に話者識別の状態（左）と操作のボタン（右）を置く。
+             1 行目の高さは固定（NFR-09）。ウィンドウの高さはこの 1 行目と行間のぶん（20 + 2）を足した値。 -->
         <Border Grid.Row="1" Style="{StaticResource StatusBar}">
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                <Grid Grid.Column="0">
+                <!-- 1 行目: メッセージ ＋ 文字起こしの遅れ -->
+                <Grid Grid.Row="0" Height="{StaticResource Size.StatusMessageHeight}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
+                    <!-- REQ-STATUS-02: 収まらずに省略したときだけ、マウスを載せると全文をツールチップで出す -->
                     <TextBlock Grid.Column="0" Text="{Binding StatusMessage}"
                                Style="{StaticResource Text.Label}"
-                               TextTrimming="CharacterEllipsis"/>
+                               TextTrimming="CharacterEllipsis"
+                               controls:TrimmedTextToolTip.IsEnabled="True"/>
 
                     <!-- REQ-REC-07: 録音中に文字起こしが遅れていることを知らせる。遅れが小さいうちは畳む -->
                     <TextBlock Grid.Column="1" Text="{Binding TranscriptionLagWarning}" Margin="8,0,0,0"
@@ -236,23 +240,33 @@
                     </TextBlock>
                 </Grid>
 
-                <!-- REQ-TRX-DIA-15: 話者識別の状態はここ 1 か所に出す。幅は固定（NFR-09） -->
-                <Border Grid.Column="1" Margin="8,0,0,0"
-                        Style="{StaticResource Pill}"
-                        ToolTip="{Binding SpeakerDiarizationTooltip}">
-                    <TextBlock Text="{Binding SpeakerDiarizationStatus}"
-                               Style="{StaticResource Text.Label}"
-                               TextAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
-                </Border>
+                <!-- 2 行目: 状態の表示は左、操作は右 -->
+                <Grid Grid.Row="1" Margin="0,2,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
 
-                <!-- REQ-SETWIN-02 / 05: モーダルで開く。録音中・処理中は無効 -->
-                <Button Grid.Column="2" Content="設定…" Margin="8,0,0,0"
-                        Style="{StaticResource Button.Small}"
-                        Command="{Binding ShowSettingsCommand}"/>
-                <Button Grid.Column="3" Content="保存先を開く" Margin="6,0,0,0"
-                        Style="{StaticResource Button.Small}"
-                        Command="{Binding OpenResultFolderCommand}"/>
+                    <!-- REQ-TRX-DIA-15: 話者識別の状態はここ 1 か所に出す。幅は固定（NFR-09） -->
+                    <Border Grid.Column="0"
+                            Style="{StaticResource Pill}"
+                            ToolTip="{Binding SpeakerDiarizationTooltip}">
+                        <TextBlock Text="{Binding SpeakerDiarizationStatus}"
+                                   Style="{StaticResource Text.Label}"
+                                   TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Border>
+
+                    <!-- REQ-SETWIN-02 / 05: モーダルで開く。録音中・処理中は無効 -->
+                    <Button Grid.Column="2" Content="設定…"
+                            Style="{StaticResource Button.Small}"
+                            Command="{Binding ShowSettingsCommand}"/>
+                    <Button Grid.Column="3" Content="保存先を開く" Margin="6,0,0,0"
+                            Style="{StaticResource Button.Small}"
+                            Command="{Binding OpenResultFolderCommand}"/>
+                </Grid>
             </Grid>
         </Border>
 
